@@ -23,6 +23,9 @@ def main(page: ft.Page):
     page.theme_mode = ft.ThemeMode.DARK
     page.padding = 0
     page.bgcolor = "#12121A"
+    clipboard = ft.Clipboard()
+    page.services.append(clipboard)
+    page.clipboard = clipboard
     page.render(App)
 
 

@@ -5,14 +5,24 @@ import re
 import flet_terminal
 
 EXPECTED_ALL = [
-    "BUILTIN_THEMES",
-    "DEFAULT_EXTRA_KEYS",
-    "ExtraKeysBar",
-    "MobileTerminal",
-    "ShortcutEvent",
+    "DEFAULT_THEME",
+    "CellOffset",
+    "PointerInput",
+    "PrivateOscEvent",
+    "ResizeEvent",
+    "Selection",
+    "SelectionMode",
+    "TapEvent",
     "Terminal",
-    "TerminalSearchBar",
-    "get_theme",
+    "TerminalCursorType",
+    "TerminalKey",
+    "TerminalMouseButton",
+    "TerminalMouseButtonState",
+    "TerminalStyle",
+    "TerminalTargetPlatform",
+    "TerminalTheme",
+    "TerminalThemes",
+    "WHITE_ON_BLACK",
 ]
 
 
@@ -32,10 +42,8 @@ def test_version_marker():
 
 
 def test_root_classes_resolve_to_package_modules():
-    from flet_terminal.extra_keys import ExtraKeysBar
-    from flet_terminal.mobile_terminal import MobileTerminal
     from flet_terminal.terminal import Terminal
+    from flet_terminal.types import TerminalTheme
 
     assert flet_terminal.Terminal is Terminal
-    assert flet_terminal.MobileTerminal is MobileTerminal
-    assert flet_terminal.ExtraKeysBar is ExtraKeysBar
+    assert flet_terminal.TerminalTheme is TerminalTheme

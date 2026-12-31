@@ -1,20 +1,42 @@
-"""FletTerminal — GPU-accelerated Terminal control for Flet across Web, Desktop, and Mobile."""
+"""flet-terminal: xterm.dart as a Flet control."""
 
-from flet_terminal.extra_keys import DEFAULT_EXTRA_KEYS, ExtraKeysBar
-from flet_terminal.mobile_terminal import MobileTerminal
-from flet_terminal.search_bar import TerminalSearchBar
-from flet_terminal.terminal import ShortcutEvent, Terminal
-from flet_terminal.themes import BUILTIN_THEMES, get_theme
+from flet_terminal.keys import TerminalKey
+from flet_terminal.terminal import PrivateOscEvent, ResizeEvent, TapEvent, Terminal
+from flet_terminal.types import (
+    DEFAULT_THEME,
+    WHITE_ON_BLACK,
+    CellOffset,
+    PointerInput,
+    Selection,
+    SelectionMode,
+    TerminalCursorType,
+    TerminalMouseButton,
+    TerminalMouseButtonState,
+    TerminalStyle,
+    TerminalTargetPlatform,
+    TerminalTheme,
+    TerminalThemes,
+)
 
-__version__ = "0.4.2"
+__version__ = "0.5.0"
 
 __all__ = [
-    "BUILTIN_THEMES",
-    "DEFAULT_EXTRA_KEYS",
-    "ExtraKeysBar",
-    "MobileTerminal",
-    "ShortcutEvent",
+    "DEFAULT_THEME",
+    "WHITE_ON_BLACK",
+    "CellOffset",
+    "PointerInput",
+    "PrivateOscEvent",
+    "ResizeEvent",
+    "Selection",
+    "SelectionMode",
+    "TapEvent",
     "Terminal",
-    "TerminalSearchBar",
-    "get_theme",
+    "TerminalCursorType",
+    "TerminalKey",
+    "TerminalMouseButton",
+    "TerminalMouseButtonState",
+    "TerminalStyle",
+    "TerminalTargetPlatform",
+    "TerminalTheme",
+    "TerminalThemes",
 ]

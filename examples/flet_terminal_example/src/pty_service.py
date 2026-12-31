@@ -107,9 +107,9 @@ class PTYService:
             with contextlib.suppress(Exception):
                 if not getattr(proc, "isalive", lambda: False)():
                     return
-            # Preferred: ask the shell to exit (works for both engines).
+            # Preferred: ask the shell to exit (the winpty bridge takes str).
             with contextlib.suppress(Exception):
-                proc.write(b"exit\r\n")
+                proc.write("exit\r\n")
             # Give it a moment, then force whatever API is available.
             deadline = 0.0
             while deadline < 1.0:

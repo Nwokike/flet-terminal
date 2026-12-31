@@ -1,99 +1,132 @@
-"""App — the declarative Flet 1.0 root component for the FletTerminal demo.
+"""App — the example: a local shell in a Terminal, an extra-keys row and a settings menu.
 
-`DemoState` is an @ft.observable model; the terminal and PTY service are
-created once per mount (use_state factory) and torn down on unmount.
-Terminal settings live in a floating action button that mirrors the
-ExtraKeysBar settings menu (themes, cursor, zoom, blink, search, clipboard).
+`DemoState` is an @ft.observable model. The Terminal is built on every render
+from that state, so a theme or font-size change reaches the same widget as a
+property update; `_Bundle` keeps the PTY and the terminal of the current render.
 """
 
 from __future__ import annotations
 
-import json
-import threading
-import time
+import asyncio
+import codecs
+import contextlib
 
 import flet as ft
 from pty_service import PTYService
-from ui_helpers import build_demo_appbar
 
-from flet_terminal import BUILTIN_THEMES, MobileTerminal
+from flet_terminal import (
+    DEFAULT_THEME,
+    WHITE_ON_BLACK,
+    Terminal,
+    TerminalKey,
+    TerminalStyle,
+    TerminalTheme,
+)
+
+DRACULA = TerminalTheme(
+    cursor="#FFBBBBBB",
+    selection="#FF44475A",
+    foreground="#FFF8F8F2",
+    background="#FF282A36",
+    black="#FF21222C",
+    red="#FFFF5555",
+    green="#FF50FA7B",
+    yellow="#FFF1FA8C",
+    blue="#FFBD93F9",
+    magenta="#FFFF79C6",
+    cyan="#FF8BE9FD",
+    white="#FFF8F8F2",
+    bright_black="#FF6272A4",
+    bright_red="#FFFF6E6E",
+    bright_green="#FF69FF94",
+    bright_yellow="#FFFFA659",
+    bright_blue="#FFD6ACFF",
+    bright_magenta="#FFFF92DF",
+    bright_cyan="#FFA4FFFF",
+    bright_white="#FFFFFFFF",
+    search_hit_background="#FFFFFF2B",
+    search_hit_background_current="#FF31FF26",
+    search_hit_foreground="#FF000000",
+)
+
+THEMES = {
+    "Default": DEFAULT_THEME,
+    "White on black": WHITE_ON_BLACK,
+    "Dracula": DRACULA,
+}
+
+# Label and TerminalKey for each key button.
+EXTRA_KEYS = (
+    ("ESC", TerminalKey.ESCAPE),
+    ("TAB", TerminalKey.TAB),
+    ("↑", TerminalKey.ARROW_UP),
+    ("↓", TerminalKey.ARROW_DOWN),
+    ("←", TerminalKey.ARROW_LEFT),
+    ("→", TerminalKey.ARROW_RIGHT),
+    ("HOME", TerminalKey.HOME),
+    ("END", TerminalKey.END),
+    ("PGUP", TerminalKey.PAGE_UP),
+    ("PGDN", TerminalKey.PAGE_DOWN),
+)
 
 
 @ft.observable
 class DemoState:
-    """Observable demo state; mutations re-render the App component."""
-
     def __init__(self):
         self.engines: list[str] = PTYService.available_engines()
         self.active_engine: str = PTYService.get_default_engine()
-        # Soft-keyboard bottom inset (px), from the terminal's resize event.
-        # While > 0 the App reserves that much bottom padding so the extra
-        # keys bar rides above the keyboard (CollabShell behavior) instead of
-        # being covered by it.
-        self.keyboard_inset: int = 0
-        # Terminal settings (drive the FAB menu checkmarks)
-        self.theme: str = "JetBrains Dark"
-        self.blink: bool = True
-        self.search: bool = False
+        self.theme: str = "Default"
+        self.font_size: float = 13.0
+        self.ctrl: bool = False
+        self.alt: bool = False
 
 
-def _make_resize_handler(pty: PTYService, ds: DemoState):
-    def handle_resize(e):
-        try:
-            data = json.loads(e.data)
-            cols = int(data.get("cols", 80))
-            rows = int(data.get("rows", 24))
-            inset = int(data.get("bottom_inset", 0) or 0)
-        except ValueError:
-            # Malformed resize payload — the PTY keeps its last size.
-            return
-        pty.resize(cols, rows)
-        # Reserve the keyboard's inset so the extra-keys bar stays visible.
-        if inset != ds.keyboard_inset:
-            ds.keyboard_inset = inset
+class _Bundle:
+    """The PTY and the Terminal of the current render."""
 
-    return handle_resize
+    def __init__(self, page: ft.Page, ds: DemoState):
+        self.page = page
+        self.ds = ds
+        self.loop = asyncio.get_running_loop()
+        self._term: Terminal | None = None
+        self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self.pty = PTYService(
+            on_output=self._on_pty_output, on_error=self._on_pty_error
+        )
 
+    def _on_loop(self, fn, *args) -> None:
+        """Run `fn` on the page's loop, from any thread; nothing after it closes."""
+        with contextlib.suppress(RuntimeError):
+            self.loop.call_soon_threadsafe(fn, *args)
 
-def _make_bundle(page: ft.Page, ds: DemoState):
-    """Create the long-lived terminal + PTY pair (runs once per mount).
+    def _on_pty_output(self, data: bytes) -> None:
+        self._on_loop(self.write, self._decoder.decode(data))
 
-    Every handler is wired before the controls enter the component tree.
-    Settings live in the app-level FAB, so the keys-bar gear is hidden.
-    """
-    mt = MobileTerminal(
-        show_extra_keys=True,
-        show_search=False,
-        show_settings=False,
-        scrollback=10000,
-        font_family="JetBrains Mono",
-        cursor_style="block",
-        cursor_blink=True,
-        theme=BUILTIN_THEMES["JetBrains Dark"],
-        # CollabShell parity: auto_focus=False on mobile (requestFocus pops the
-        # soft keyboard); desktop users click the terminal to focus.
-        auto_focus=False,
-    )
-
-    pty = PTYService(
-        on_output=mt.send_bytes,
-        on_error=lambda msg: page.show_dialog(
+    def _on_pty_error(self, message: str) -> None:
+        self._on_loop(
+            self.page.show_dialog,
             ft.SnackBar(
-                ft.Text(f"⚠️ {msg}"),
+                ft.Text(message),
                 bgcolor="#F38BA8",
                 duration=ft.Duration(milliseconds=2500),
-            )
-        ),
+            ),
+        )
+
+    def write(self, data: str) -> None:
+        term = self._term
+        if term is not None:
+            self.page.run_task(term.write, data)
+
+    def key(self, key: TerminalKey) -> None:
+        term = self._term
+        if term is not None:
+            self.page.run_task(term.key_input, key)
+
+
+def _item(label: str, icon, on_click, checked: bool | None = None) -> ft.PopupMenuItem:
+    return ft.PopupMenuItem(
+        content=ft.Text(label), icon=icon, on_click=on_click, checked=checked
     )
-    # CollabShell-parity input wiring. The fast binary path (DataChannel) lands
-    # in set_on_bytes; the legacy string path (triggerEvent "data") — which is
-    # where soft-keyboard characters arrive on Android — is a SEPARATE channel,
-    # so it needs its own handler. Missing it is why letters didn't come
-    # through while delete did.
-    mt.set_on_bytes(pty.write)
-    mt.on_data = lambda e: pty.write(e.data if isinstance(e.data, str) else str(e.data))
-    mt.on_resize = _make_resize_handler(pty, ds)
-    return mt, pty
 
 
 def _header(label: str) -> ft.PopupMenuItem:
@@ -102,190 +135,167 @@ def _header(label: str) -> ft.PopupMenuItem:
     )
 
 
-def _item(
-    label: str,
-    icon,
-    on_click,
-    checked: bool | None = None,
-) -> ft.PopupMenuItem:
-    return ft.PopupMenuItem(
-        content=ft.Text(label), icon=icon, on_click=on_click, checked=checked
-    )
-
-
 @ft.component
 def App() -> ft.Control:
     page = ft.context.page
     ds, _ = ft.use_state(DemoState)
-    bundle, _ = ft.use_state(lambda: _make_bundle(page, ds))
-    mt, pty = bundle
+    bundle, _ = ft.use_state(lambda: _Bundle(page, ds))
 
-    def switch_engine(engine_name: str):
-        mt.clear()
-        pty.start_session(engine_name)
-        ds.active_engine = engine_name
+    def _on_output(e):
+        bundle.pty.write(e.data.encode("utf-8"))
 
-    def pick_theme(name: str):
-        ds.theme = name
-        mt.set_theme(name)
+    def _on_resize(e):
+        bundle.pty.resize(e.width, e.height)
 
-    def zoom_in():
-        mt.zoom_in()
+    def _on_modifier_reset(_e):
+        ds.ctrl = False
+        ds.alt = False
 
-    def zoom_out():
-        mt.zoom_out()
-
-    def zoom_reset():
-        mt.reset_zoom()
-
-    def toggle_blink():
-        ds.blink = not ds.blink
-        mt.toggle_cursor_blink()
-
-    def toggle_search():
-        ds.search = not ds.search
-        mt.toggle_search()
-
-    def run_matrix():
-        mt.write("\r\n\x1b[32m=== ANSI Color & Style Matrix ===\x1b[0m\r\n")
-        mt.write("\x1b[1mStandard & Bright ANSI Colors:\x1b[0m\r\n")
-        for i in range(8):
-            mt.write(f"\x1b[4{i}m   \x1b[0m ")
-        mt.write("\r\n")
-        for i in range(8):
-            mt.write(f"\x1b[10{i}m   \x1b[0m ")
-        mt.write("\r\n\x1b[32mStarting Matrix animation (3 seconds)...\x1b[0m\r\n")
-
-        def loop():
-            for i in range(30):
-                mt.send_bytes(
-                    f"\x1b[32m{' '.join(['10'[((i + j) * 7) % 2] for j in range(40)])}\x1b[0m\r\n".encode()
-                )
-                time.sleep(0.05)
-            mt.send_bytes(b"\r\n\x1b[32mMatrix animation finished.\x1b[0m\r\n")
-
-        threading.Thread(target=loop, daemon=True).start()
-
-    def run_stress():
-        mt.write("\r\n\x1b[33mGenerating 1000 lines throughput test...\x1b[0m\r\n")
-
-        def loop():
-            for i in range(1, 1001):
-                mt.send_bytes(
-                    f"\x1b[36m[LINE {i:04d}]\x1b[0m High-speed throughput test payload string...\r\n".encode()
-                )
-                time.sleep(0.001)
-            mt.send_bytes(b"\r\n\x1b[33mThroughput test complete.\x1b[0m\r\n")
-
-        threading.Thread(target=loop, daemon=True).start()
-
-    def run_alt_screen():
-        mt.write("\x1b[?1049h\x1b[H\x1b[2J")
-        mt.write(
-            "\x1b[1;36m=== FletTerminal Alternate Screen Buffer Simulation ===\x1b[0m\r\n"
-        )
-        mt.write("Press Ctrl+L or type 'clear' to exit alternate screen.\r\n")
-
-    # Start the initial PTY session once mounted; stop it on unmount.
-    ft.on_mounted(lambda: pty.start_session(ds.active_engine))
-    ft.use_effect(lambda: None, [], cleanup=pty.stop_session)
-
-    appbar = build_demo_appbar(
-        mt=mt,
-        available_engines=ds.engines,
-        active_engine=ds.active_engine,
-        on_switch_engine=switch_engine,
-        on_run_matrix=run_matrix,
-        on_run_stress=run_stress,
-        on_run_alt_screen=run_alt_screen,
-        on_toggle_search=toggle_search,
+    term = Terminal(
+        theme=THEMES[ds.theme],
+        text_style=TerminalStyle(font_size=ds.font_size, font_family="JetBrains Mono"),
+        ctrl_active=ds.ctrl,
+        alt_active=ds.alt,
+        on_output=_on_output,
+        on_resize=_on_resize,
+        on_modifier_reset=_on_modifier_reset,
+        expand=True,
     )
+    bundle._term = term
 
-    settings_items = [
-        _header("Clipboard"),
-        _item("Copy Selection", ft.Icons.COPY_ROUNDED, lambda e: mt.copy_selection()),
-        _item("Paste", ft.Icons.CONTENT_PASTE_ROUNDED, lambda e: mt.paste()),
-        _item("Select All", ft.Icons.SELECT_ALL_ROUNDED, lambda e: mt.select_all()),
-        _item(
-            "Clear Terminal",
-            ft.Icons.CLEAR_ALL_ROUNDED,
-            lambda e: pty.write(b"\x0c"),  # Ctrl+L: redraw prompt at top
+    def _toggle(field: str):
+        def _go(_e):
+            setattr(ds, field, not getattr(ds, field))
+
+        return _go
+
+    _on = ft.ButtonStyle(
+        bgcolor="#BD93F9" if ds.ctrl else "#313244",
+        color="#282A36" if ds.ctrl else "#CDD6F4",
+        padding=ft.Padding.symmetric(horizontal=8, vertical=0),
+    )
+    extra_keys = [
+        ft.TextButton("CTRL", style=_on, on_click=_toggle("ctrl")),
+        ft.TextButton(
+            "ALT",
+            style=ft.ButtonStyle(
+                bgcolor="#BD93F9" if ds.alt else "#313244",
+                color="#282A36" if ds.alt else "#CDD6F4",
+                padding=ft.Padding.symmetric(horizontal=8, vertical=0),
+            ),
+            on_click=_toggle("alt"),
         ),
-        ft.PopupMenuItem(),
-        _header("Theme Presets"),
-        _item(
-            "Dracula",
-            ft.Icons.DARK_MODE_ROUNDED,
-            lambda e: pick_theme("Dracula"),
-            ds.theme == "Dracula",
-        ),
-        _item(
-            "JetBrains Dark",
-            ft.Icons.CODE_ROUNDED,
-            lambda e: pick_theme("JetBrains Dark"),
-            ds.theme == "JetBrains Dark",
-        ),
-        _item(
-            "Matrix Green",
-            ft.Icons.GRID_ON_ROUNDED,
-            lambda e: pick_theme("Matrix Green"),
-            ds.theme == "Matrix Green",
-        ),
-        _item(
-            "Colab Light",
-            ft.Icons.LIGHT_MODE_ROUNDED,
-            lambda e: pick_theme("Colab Light"),
-            ds.theme == "Colab Light",
-        ),
-        ft.PopupMenuItem(),
-        _header("Font Size / Zoom"),
-        _item("Zoom In", ft.Icons.ADD_ROUNDED, lambda e: zoom_in()),
-        _item("Zoom Out", ft.Icons.REMOVE_ROUNDED, lambda e: zoom_out()),
-        _item("Reset Zoom", ft.Icons.FIT_SCREEN_ROUNDED, lambda e: zoom_reset()),
-        ft.PopupMenuItem(),
-        _header("Toggle Options"),
-        _item(
-            "Cursor Blink",
-            ft.Icons.VISIBILITY_ROUNDED,
-            lambda e: toggle_blink(),
-            ds.blink,
-        ),
-        _item(
-            "Search Bar", ft.Icons.SEARCH_ROUNDED, lambda e: toggle_search(), ds.search
-        ),
+        *[
+            ft.TextButton(
+                label,
+                style=ft.ButtonStyle(
+                    bgcolor="#313244",
+                    color="#CDD6F4",
+                    padding=ft.Padding.symmetric(horizontal=8, vertical=0),
+                ),
+                on_click=lambda _e, k=key: bundle.key(k),
+            )
+            for label, key in EXTRA_KEYS
+        ],
     ]
 
-    settings_fab = ft.FloatingActionButton(
+    def _zoom(delta: float):
+        def _go(_e):
+            ds.font_size = max(6.0, min(40.0, ds.font_size + delta))
+
+        return _go
+
+    def _copy_selection(_e):
+        async def _go():
+            text = await term.get_selection_text()
+            if text:
+                await page.clipboard.set(text)
+
+        page.run_task(_go)
+
+    def _paste(_e):
+        async def _go():
+            text = await page.clipboard.get()
+            if text:
+                await term.paste(text)
+
+        page.run_task(_go)
+
+    def _switch_engine(engine: str):
+        def _go(_e):
+            bundle.pty.stop_session()
+            page.run_task(term.clear)
+            bundle.pty.start_session(engine)
+            ds.active_engine = engine
+
+        return _go
+
+    items: list[ft.PopupMenuItem] = [_header("Shell")]
+    items += [
+        _item(
+            engine,
+            ft.Icons.TERMINAL,
+            _switch_engine(engine),
+            engine == ds.active_engine,
+        )
+        for engine in ds.engines
+    ]
+    items += [
+        ft.PopupMenuItem(),
+        _header("Clipboard"),
+        _item("Copy Selection", ft.Icons.COPY_ALL_ROUNDED, _copy_selection),
+        _item("Paste", ft.Icons.CONTENT_PASTE_ROUNDED, _paste),
+        ft.PopupMenuItem(),
+        _header("Theme"),
+        *[
+            _item(
+                name,
+                ft.Icons.PALETTE_ROUNDED,
+                lambda _e, n=name: setattr(ds, "theme", n),
+                ds.theme == name,
+            )
+            for name in THEMES
+        ],
+        ft.PopupMenuItem(),
+        _header("Font Size"),
+        _item("Zoom In", ft.Icons.ADD_ROUNDED, _zoom(1.0)),
+        _item("Zoom Out", ft.Icons.REMOVE_ROUNDED, _zoom(-1.0)),
+        _item("Reset Zoom", ft.Icons.FIT_SCREEN_ROUNDED, _zoom(13.0 - ds.font_size)),
+    ]
+
+    fab = ft.FloatingActionButton(
         content=ft.PopupMenuButton(
-            items=settings_items,
+            items=items,
             icon=ft.Icons.SETTINGS_ROUNDED,
             icon_color=ft.Colors.WHITE,
             icon_size=20,
         ),
         bgcolor="#F97316",
         mini=True,
-        tooltip="Terminal Settings",
-        margin=ft.Padding(0, 0, 52, 16),
+        tooltip="Terminal settings",
     )
 
-    # When the soft keyboard is up, reserve its inset as bottom padding: the
-    # whole terminal column (including the extra-keys bar) shrinks so the bar
-    # rides above the keyboard instead of being covered by it.
-    terminal_column = ft.Column(controls=[appbar, mt], spacing=0, expand=True)
-    if ds.keyboard_inset > 0:
-        terminal_column = ft.Container(
-            content=terminal_column,
-            padding=ft.Padding.only(bottom=ds.keyboard_inset),
-            expand=True,
-        )
+    ft.on_mounted(lambda: bundle.pty.start_session(ds.active_engine))
+    ft.use_effect(lambda: None, [], cleanup=bundle.pty.stop_session)
 
     return ft.SafeArea(
         content=ft.Stack(
             controls=[
-                terminal_column,
-                settings_fab,
+                ft.Column(
+                    controls=[
+                        ft.Row(
+                            controls=extra_keys,
+                            spacing=2,
+                            scroll=ft.ScrollMode.AUTO,
+                        ),
+                        term,
+                    ],
+                    spacing=0,
+                    expand=True,
+                ),
+                fab,
             ],
-            alignment=ft.alignment.Alignment.BOTTOM_RIGHT,
+            alignment=ft.Alignment(1, 1),
             expand=True,
         )
     )

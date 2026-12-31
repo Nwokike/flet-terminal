@@ -1,7 +1,7 @@
 [project]
 name = "flet-terminal"
-version = "0.4.2"
-description = "Native GPU-accelerated Terminal control for Flet using xterm.dart"
+version = "0.5.0"
+description = "Terminal control for Flet: xterm.dart wrapped 1:1"
 readme = "README.md"
 authors = [
     { name = "Onyeka Nwokike", email = "nwokikeonyeka@gmail.com" }
@@ -20,11 +20,10 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules",
     "Intended Audience :: Developers",
 ]
-# Bare `flet` (no floor): the compat matrix in .github/workflows/compat.yml is
-# the safety net — it proves which flet releases this control actually supports
-# (1.0-era declarative APIs). Never add an upper bound here.
+# Flet 1.2 introduced Annotated[..., ClientPolicy.WRITABLE], which the sticky
+# ctrl_active/alt_active fields need to accept the widget's reset. No upper bound.
 dependencies = [
-    "flet",
+    "flet>=1.2.0",
 ]
 
 [project.urls]

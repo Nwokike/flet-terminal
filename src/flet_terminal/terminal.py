@@ -1,410 +1,522 @@
-import inspect
-import logging
-import threading
-from dataclasses import dataclass
-from typing import Any
+"""``Terminal``: xterm.dart's ``Terminal``, ``TerminalView`` and ``TerminalController``
+as one Flet control."""
+
+from dataclasses import dataclass, field
+from typing import Annotated, Optional
 
 import flet as ft
 from flet.controls.base_control import control
-from flet.data_channel import DataChannel, DataChannelOpenEvent
 
-logger = logging.getLogger(__name__)
+from .keys import TerminalKey
+from .types import (
+    DEFAULT_THEME,
+    CellOffset,
+    PointerInput,
+    Selection,
+    SelectionMode,
+    TerminalCursorType,
+    TerminalMouseButton,
+    TerminalMouseButtonState,
+    TerminalStyle,
+    TerminalTargetPlatform,
+    TerminalTheme,
+)
 
-__all__ = ["ShortcutEvent", "Terminal"]
+__all__ = ["PrivateOscEvent", "ResizeEvent", "TapEvent", "Terminal"]
 
 
 @dataclass
-class ShortcutEvent(ft.Event["Terminal"]):
-    """Fired when a built-in terminal keyboard shortcut is consumed on the
-    Dart side. The key combination never reaches the PTY — returning
-    ``handled`` from xterm's ``onKeyEvent`` swallows it before input
-    processing. Enabled only when ``on_shortcut`` is set."""
+class ResizeEvent(ft.Event[ft.EventControlType]):
+    """Event data for when the terminal's dimensions change."""
 
-    shortcut: str = ""
-    """Machine name of the shortcut, e.g. ``"new_terminal"``."""
+    width: int = 0
+    """The new number of columns."""
+
+    height: int = 0
+    """The new number of rows."""
+
+    pixel_width: int = 0
+    """The new width in pixels."""
+
+    pixel_height: int = 0
+    """The new height in pixels."""
 
 
-@control("FletTerminal")
+@dataclass
+class PrivateOscEvent(ft.Event[ft.EventControlType]):
+    """Event data for an unrecognized OSC escape sequence."""
+
+    code: str = ""
+    """The sequence's code."""
+
+    args: list[str] = field(default_factory=list)
+    """The sequence's arguments."""
+
+
+@dataclass
+class TapEvent(ft.Event[ft.EventControlType]):
+    """Event data for a tap on the terminal."""
+
+    x: int = 0
+    """The column of the tapped cell."""
+
+    y: int = 0
+    """The line of the tapped cell."""
+
+    local_x: float = 0.0
+    local_y: float = 0.0
+    """The tap position inside the terminal."""
+
+    global_x: float = 0.0
+    global_y: float = 0.0
+    """The tap position in the window."""
+
+    kind: str = ""
+    """The pointer type, such as ``"touch"`` or ``"mouse"``."""
+
+
+def _cell(value: CellOffset) -> dict:
+    return {"x": value.x, "y": value.y}
+
+
+def _rect(result) -> Optional[ft.Rect]:
+    if not result:
+        return None
+    return ft.Rect(result["left"], result["top"], result["right"], result["bottom"])
+
+
+@control("Terminal")
 class Terminal(ft.LayoutControl):
+    """A terminal emulator widget.
+
+    It renders what the program prints and turns user input into what the
+    program understands. The program itself is the app's: write its output
+    with :meth:`write` and send :attr:`on_output` to it.
+
+    Example:
+        ```python
+        term = Terminal()
+        term.on_output = lambda e: pty.write(e.data)
+        page.add(term)
+        pty.on_data(lambda data: asyncio.create_task(term.write(data)))
+        ```
     """
-    Native GPU-accelerated Terminal control for Flet using xterm.dart.
-    Provides full xterm.js feature parity across Windows, Linux, macOS, Android, and Web.
-    """
 
-    scrollback: int | None = 10000
-    font_family: str | None = "JetBrains Mono"
-    font_size: float | None = 11.0
-    cursor_blink: bool | None = True
-    cursor_style: str | None = "block"  # "block", "underline", "bar"
-    theme: dict[str, Any] | None = None
-    read_only: bool | None = False
-    auto_focus: bool | None = True
+    # ── Terminal ─────────────────────────────────────────────────────────────
 
-    # Sticky modifier key states (synced bidirectionally with Dart)
-    ctrl_active: bool | None = False
-    alt_active: bool | None = False
+    max_lines: int = 1000
+    """The number of lines the scrollback buffer can hold. Lines beyond it are
+    dropped from the top. Changing it replaces the terminal and its buffer."""
 
-    # Standard Flet event handlers
-    on_data: ft.ControlEventHandler | None = None
-    on_resize: ft.ControlEventHandler | None = None
-    on_modifier_reset: ft.ControlEventHandler | None = None
-    on_title_change: ft.ControlEventHandler | None = None
-    on_bell: ft.ControlEventHandler | None = None
-    on_selection_change: ft.ControlEventHandler | None = None
-    on_copy: ft.ControlEventHandler | None = None
-    on_mount: ft.ControlEventHandler | None = None
-    on_shortcut: ft.EventHandler[ShortcutEvent] | None = None
+    platform: TerminalTargetPlatform = TerminalTargetPlatform.UNKNOWN
+    """The platform xterm.dart applies platform-specific behavior for. Changing
+    it replaces the terminal and its buffer."""
 
-    # Internal channel setup handler
-    on_data_channel_open: ft.EventHandler[DataChannelOpenEvent] | None = None
+    reflow_enabled: bool = True
+    """Whether lines are reflowed when the width changes, instead of truncated.
+    Changing it replaces the terminal and its buffer."""
 
-    def init(self):
-        self._lock = threading.Lock()
-        self._channel: DataChannel | None = None
-        self._on_bytes_handler = None
-        if self.on_data_channel_open is None:
-            self.on_data_channel_open = self._handle_data_channel_open
-        self._on_unmount_callback = None
-        self._pending_writes: list[Any] = []
-        self._dart_ready: bool = False
-        self._channel_ready: bool = False
+    word_separators: set[int] | None = None
+    """Code points that end a word when selecting. `None` uses xterm.dart's
+    defaults. Changing it replaces the terminal and its buffer."""
 
-    def before_event(self, e: ft.ControlEvent):
-        self._mark_dart_ready()
-        return super().before_event(e)
+    # ── TerminalView ─────────────────────────────────────────────────────────
 
-    def _mark_dart_ready(self):
-        if not self._dart_ready:
-            self._dart_ready = True
-        with self._lock:
-            pending = list(self._pending_writes)
-            self._pending_writes.clear()
-        remaining = []
-        for task_fn, args in pending:
-            # Detached controls raise from `.page`; treat that as "not ready"
-            # so flush() is genuinely safe anywhere (headless included).
-            try:
-                page = self.page
-            except RuntimeError:
-                page = None
-            if not page or not self._dart_ready:
-                remaining.append((task_fn, args))
-                continue
-            if task_fn == self.send_bytes and not self._channel_ready:
-                remaining.append((task_fn, args))
-                continue
-            try:
-                arg_list = args if args is not None else ()
-                if inspect.iscoroutinefunction(task_fn):
-                    page.run_task(task_fn, *arg_list)
-                else:
-                    # Flet 1.0's run_task rejects sync callables with
-                    # TypeError, which used to re-queue this write forever.
-                    task_fn(*arg_list)
-            except Exception:
-                logger.debug("Pending write deferred (flush failed)", exc_info=True)
-                remaining.append((task_fn, args))
-        if remaining:
-            with self._lock:
-                self._pending_writes.extend(remaining)
+    theme: TerminalTheme = field(default_factory=lambda: DEFAULT_THEME)
+    """The colors of the terminal."""
 
-    def did_mount(self):
-        super().did_mount()
-        self._mark_dart_ready()
+    text_style: TerminalStyle = field(default_factory=TerminalStyle)
+    """How the text is painted."""
 
-    def _handle_data_channel_open(self, e: DataChannelOpenEvent):
-        if e.channel_name == "pty" or not self._channel:
-            self._channel = self.get_data_channel(e.channel_id)
-            if self._on_bytes_handler:
-                self._channel.on_bytes(self._on_bytes_handler)
-            self._channel_ready = True
-        self._mark_dart_ready()
+    text_scaler: Optional[ft.Number] = None
+    """A fixed text scale. `None` follows the system's text size setting."""
 
-    def set_on_bytes(self, handler):
-        """Registers a callback for raw bytes pushed from Dart to Python."""
-        self._on_bytes_handler = handler
-        if self._channel:
-            self._channel.on_bytes(handler)
+    padding: Optional[ft.PaddingValue] = None
+    """Space around the scrollable terminal."""
 
-    def send_bytes(self, payload: bytes):
-        """Sends raw bytes from Python to Dart (writing to terminal canvas)."""
-        try:
-            if self._channel is not None and self._channel_ready and self._dart_ready:
-                self._channel.send(payload)
-            else:
-                with self._lock:
-                    self._pending_writes.append((self.send_bytes, (payload,)))
-        except Exception:
-            logger.debug("send_bytes deferred (channel unavailable)", exc_info=True)
-            with self._lock:
-                self._pending_writes.append((self.send_bytes, (payload,)))
+    auto_resize: bool = True
+    """Whether the terminal is resized to the widget's size."""
 
-    def send_input(self, payload: bytes):
-        """Forwards virtual key payload directly to the registered PTY input handler (`_on_bytes_handler`)."""
-        if self._on_bytes_handler:
-            self._on_bytes_handler(payload)
+    background_opacity: ft.Number = 1
+    """Opacity of the theme's background color. `0` makes it transparent."""
 
-    def will_unmount(self):
-        """Disposes resources and sockets when the terminal control is removed from tree."""
-        super().will_unmount()
-        self._dart_ready = False
-        with self._lock:
-            self._pending_writes.clear()
-        if self._on_unmount_callback:
-            try:
-                self._on_unmount_callback()
-            except Exception:
-                logger.exception("Terminal unmount callback raised")
+    autofocus: bool = False
+    """Whether the terminal takes focus when no other control has it."""
 
-    async def write_async(self, data: str | bytes):
-        """Writes text or escape sequences to the terminal via DataChannel (fast path) or Flet method invocation."""
-        try:
-            if self._channel is not None and self._channel_ready and self._dart_ready:
-                payload = (
-                    data.encode("utf-8", errors="ignore")
-                    if isinstance(data, str)
-                    else data
-                )
-                self._channel.send(payload)
-                return
-            if not self.page or not self._dart_ready:
-                with self._lock:
-                    self._pending_writes.append((self.write_async, (data,)))
-                return
-        except RuntimeError:
-            with self._lock:
-                self._pending_writes.append((self.write_async, (data,)))
-            return
-        payload = (
-            data if isinstance(data, str) else data.decode("utf-8", errors="ignore")
-        )
-        try:
-            await self._invoke_method("write", {"data": payload})
-        except RuntimeError:
-            with self._lock:
-                self._pending_writes.append((self.write_async, (data,)))
+    mouse_cursor: ft.MouseCursor = ft.MouseCursor.TEXT
+    """The mouse pointer over the terminal."""
 
-    def write(self, data: str | bytes):
-        """Synchronous wrapper for write_async, routing to DataChannel when available."""
-        try:
-            if self._channel is not None and self._channel_ready and self._dart_ready:
-                payload = (
-                    data.encode("utf-8", errors="ignore")
-                    if isinstance(data, str)
-                    else data
-                )
-                self._channel.send(payload)
-                return
-            if not self.page or not self._dart_ready:
-                with self._lock:
-                    self._pending_writes.append((self.write_async, (data,)))
-                return
-            self.page.run_task(self.write_async, data)
-        except RuntimeError:
-            with self._lock:
-                self._pending_writes.append((self.write_async, (data,)))
+    keyboard_type: ft.KeyboardType = ft.KeyboardType.EMAIL
+    """The on-screen keyboard layout."""
 
-    async def clear_async(self):
-        """Clears the terminal scrollback and buffer."""
-        try:
-            if not self.page or not self._dart_ready:
-                with self._lock:
-                    self._pending_writes.append((self.clear_async, None))
-                return
-        except RuntimeError:
-            with self._lock:
-                self._pending_writes.append((self.clear_async, None))
-            return
-        try:
-            await self._invoke_method("clear")
-        except RuntimeError:
-            with self._lock:
-                self._pending_writes.append((self.clear_async, None))
+    keyboard_appearance: ft.Brightness = ft.Brightness.DARK
+    """The on-screen keyboard's appearance. iOS only."""
 
-    def clear(self):
-        """Synchronous wrapper for clear_async."""
-        try:
-            if not self.page or not self._dart_ready:
-                with self._lock:
-                    self._pending_writes.append((self.clear_async, None))
-                return
-            self.page.run_task(self.clear_async)
-        except RuntimeError:
-            with self._lock:
-                self._pending_writes.append((self.clear_async, None))
+    cursor_type: TerminalCursorType = TerminalCursorType.BLOCK
+    """The cursor's shape."""
 
-    async def focus_async(self):
-        """Requests keyboard focus on the terminal."""
-        try:
-            if not self.page or not self._dart_ready:
-                with self._lock:
-                    self._pending_writes.append((self.focus_async, None))
-                return
-        except RuntimeError:
-            with self._lock:
-                self._pending_writes.append((self.focus_async, None))
-            return
-        try:
-            await self._invoke_method("focus")
-        except RuntimeError:
-            with self._lock:
-                self._pending_writes.append((self.focus_async, None))
+    always_show_cursor: bool = False
+    """Whether the cursor is shown even when the program hides it."""
 
-    def focus(self):
-        """Synchronous wrapper for focus_async."""
-        try:
-            if not self.page or not self._dart_ready:
-                with self._lock:
-                    self._pending_writes.append((self.focus_async, None))
-                return
-            self.page.run_task(self.focus_async)
-        except RuntimeError:
-            with self._lock:
-                self._pending_writes.append((self.focus_async, None))
+    delete_detection: bool = False
+    """Whether a deleted character in the text field is read as a backspace key
+    press. Needed on on-screen keyboards that send no key events."""
 
-    async def search_async(self, query: str, start: int = 0, direction: str = "next"):
-        """Searches for text within the terminal scrollback ring buffer.
+    read_only: bool = False
+    """Whether the user's input is ignored."""
 
-        `start` is the character offset to resume scanning from (used to step
-        through successive matches). `direction` is "next" or "prev". The Dart
-        side selects the match and reports the total count via the
-        `on_selection_change` event.
+    hardware_keyboard_only: bool = False
+    """Whether only a hardware keyboard is listened to. The on-screen keyboard
+    is then never shown."""
+
+    simulate_scroll: bool = True
+    """Whether scrolling in the alternate screen sends up and down arrow keys
+    to a program that did not ask for mouse events."""
+
+    # ── TerminalController ───────────────────────────────────────────────────
+
+    selection_mode: SelectionMode = SelectionMode.LINE
+    """How a selection grows between its two ends."""
+
+    pointer_inputs: set[PointerInput] = field(
+        default_factory=lambda: {PointerInput.TAP}
+    )
+    """The pointer event types sent to the program as mouse input."""
+
+    suspend_pointer_input: bool = False
+    """Whether pointer events are withheld from the program, whatever
+    :attr:`pointer_inputs` says."""
+
+    # The one addition to xterm.dart: sticky modifiers for on-screen keyboards.
+    ctrl_active: Annotated[bool, ft.ClientPolicy.WRITABLE] = False
+    """Whether the next key press is sent with Ctrl. The widget resets it after
+    that key."""
+
+    alt_active: Annotated[bool, ft.ClientPolicy.WRITABLE] = False
+    """Whether the next key press is sent with Alt. The widget resets it after
+    that key."""
+
+    on_output: Optional[ft.ControlEventHandler["Terminal"]] = None
+    """Called when the terminal emits data for the program: user input, or a
+    reply the program asked for. :attr:`~flet.Event.data` is the string to
+    send."""
+
+    on_bell: Optional[ft.ControlEventHandler["Terminal"]] = None
+    """Called when the program rings the bell."""
+
+    on_title_change: Optional[ft.ControlEventHandler["Terminal"]] = None
+    """Called when the program sets the window title. :attr:`~flet.Event.data`
+    is the title."""
+
+    on_icon_change: Optional[ft.ControlEventHandler["Terminal"]] = None
+    """Called when the program sets the window icon. :attr:`~flet.Event.data`
+    is the icon's name."""
+
+    on_resize: Optional[ft.EventHandler[ResizeEvent["Terminal"]]] = None
+    """Called when the terminal's dimensions change."""
+
+    on_private_osc: Optional[ft.EventHandler[PrivateOscEvent["Terminal"]]] = None
+    """Called for an OSC escape sequence xterm.dart does not know."""
+
+    on_tap_up: Optional[ft.EventHandler[TapEvent["Terminal"]]] = None
+    """Called when the user taps the terminal."""
+
+    on_secondary_tap_down: Optional[ft.EventHandler[TapEvent["Terminal"]]] = None
+    """Called when a secondary button press starts on the terminal."""
+
+    on_secondary_tap_up: Optional[ft.EventHandler[TapEvent["Terminal"]]] = None
+    """Called when a secondary button press ends on the terminal."""
+
+    on_modifier_reset: Optional[ft.ControlEventHandler["Terminal"]] = None
+    """Called after a sticky :attr:`ctrl_active` or :attr:`alt_active` was
+    applied to a key and both were reset."""
+
+    # ── Terminal ─────────────────────────────────────────────────────────────
+
+    async def write(self, data: str) -> None:
+        """Feed the program's output to the terminal."""
+        await self._invoke_method("write", {"data": data})
+
+    async def key_input(
+        self,
+        key: TerminalKey,
+        shift: bool = False,
+        alt: bool = False,
+        ctrl: bool = False,
+    ) -> bool:
+        """Send a key press to the program.
+
+        Args:
+            key: The key.
+            shift: Whether Shift is held.
+            alt: Whether Alt is held.
+            ctrl: Whether Ctrl is held.
+
+        Returns:
+            `True` when the program was sent something for the key.
         """
-        try:
-            if not self.page or not self._dart_ready:
-                with self._lock:
-                    self._pending_writes.append(
-                        (self.search_async, (query, start, direction))
-                    )
-                return
-        except RuntimeError:
-            with self._lock:
-                self._pending_writes.append(
-                    (self.search_async, (query, start, direction))
-                )
-            return
-        try:
+        return bool(
             await self._invoke_method(
-                "search", {"query": query, "start": start, "direction": direction}
+                "key_input",
+                {"key": key.value, "shift": shift, "alt": alt, "ctrl": ctrl},
             )
-        except RuntimeError:
-            with self._lock:
-                self._pending_writes.append(
-                    (self.search_async, (query, start, direction))
-                )
+        )
 
-    def search(self, query: str, start: int = 0, direction: str = "next"):
-        """Synchronous wrapper for search_async."""
-        try:
-            if not self.page or not self._dart_ready:
-                with self._lock:
-                    self._pending_writes.append(
-                        (self.search_async, (query, start, direction))
-                    )
-                return
-            self.page.run_task(self.search_async, query, start, direction)
-        except RuntimeError:
-            with self._lock:
-                self._pending_writes.append(
-                    (self.search_async, (query, start, direction))
-                )
+    async def char_input(
+        self, char_code: int, alt: bool = False, ctrl: bool = False
+    ) -> bool:
+        """Send a character to the program as a key press with a modifier.
 
-    async def clear_selection_async(self):
-        """Clears any active text selection in the terminal."""
-        try:
-            if not self.page or not self._dart_ready:
-                with self._lock:
-                    self._pending_writes.append((self.clear_selection_async, None))
-                return
-        except RuntimeError:
-            with self._lock:
-                self._pending_writes.append((self.clear_selection_async, None))
-            return
-        try:
-            await self._invoke_method("clear_selection")
-        except RuntimeError:
-            with self._lock:
-                self._pending_writes.append((self.clear_selection_async, None))
+        With Ctrl, ``a`` to ``z`` and ``[`` to ``_`` become control characters.
+        With Alt, ``a`` to ``z`` are prefixed with Escape.
 
-    def clear_selection(self):
-        """Synchronous wrapper for clear_selection_async."""
-        try:
-            if not self.page or not self._dart_ready:
-                with self._lock:
-                    self._pending_writes.append((self.clear_selection_async, None))
-                return
-            self.page.run_task(self.clear_selection_async)
-        except RuntimeError:
-            with self._lock:
-                self._pending_writes.append((self.clear_selection_async, None))
+        Args:
+            char_code: The character's code point.
+            alt: Whether Alt is held.
+            ctrl: Whether Ctrl is held.
 
-    async def select_all_async(self):
-        """Selects all text currently in the terminal buffer and scrollback."""
-        try:
-            if not self.page or not self._dart_ready:
-                with self._lock:
-                    self._pending_writes.append((self.select_all_async, None))
-                return
-        except RuntimeError:
-            with self._lock:
-                self._pending_writes.append((self.select_all_async, None))
-            return
-        try:
-            await self._invoke_method("select_all")
-        except RuntimeError:
-            with self._lock:
-                self._pending_writes.append((self.select_all_async, None))
+        Returns:
+            `True` when the program was sent something for the character.
+        """
+        return bool(
+            await self._invoke_method(
+                "char_input", {"char_code": char_code, "alt": alt, "ctrl": ctrl}
+            )
+        )
 
-    def select_all(self):
-        """Synchronous wrapper for select_all_async."""
-        try:
-            if not self.page or not self._dart_ready:
-                with self._lock:
-                    self._pending_writes.append((self.select_all_async, None))
-                return
-            self.page.run_task(self.select_all_async)
-        except RuntimeError:
-            with self._lock:
-                self._pending_writes.append((self.select_all_async, None))
+    async def text_input(self, text: str) -> None:
+        """Send text to the program as typed input."""
+        await self._invoke_method("text_input", {"text": text})
 
-    async def get_selection_async(self) -> str | None:
-        """Returns the currently selected text, or None when there is no
-        selection or the control is not ready. Unlike the fire-and-forget
-        methods above this is a request/response call, so it cannot be queued
-        — callers should retry after mount if they get None."""
-        try:
-            if not self.page or not self._dart_ready:
-                return None
-            result = await self._invoke_method("get_selection")
-            return result if result else None
-        except RuntimeError:
+    async def paste(self, text: str) -> None:
+        """Send text to the program as a paste: wrapped in the bracketed paste
+        sequences when the program asked for them."""
+        await self._invoke_method("paste", {"text": text})
+
+    async def mouse_input(
+        self,
+        button: TerminalMouseButton,
+        button_state: TerminalMouseButtonState,
+        x: int,
+        y: int,
+    ) -> bool:
+        """Send a mouse event to the program.
+
+        Args:
+            button: The button, or wheel direction.
+            button_state: Whether it was pressed or released.
+            x: The column of the cell.
+            y: The line of the cell.
+
+        Returns:
+            `True` when the program was sent something for the event.
+        """
+        return bool(
+            await self._invoke_method(
+                "mouse_input",
+                {
+                    "button": button.value,
+                    "button_state": button_state.value,
+                    "x": x,
+                    "y": y,
+                },
+            )
+        )
+
+    async def resize(
+        self,
+        width: int,
+        height: int,
+        pixel_width: Optional[int] = None,
+        pixel_height: Optional[int] = None,
+    ) -> None:
+        """Resize the terminal.
+
+        Args:
+            width: The new number of columns, at least 1.
+            height: The new number of rows, at least 1.
+            pixel_width: The new width in pixels.
+            pixel_height: The new height in pixels.
+        """
+        await self._invoke_method(
+            "resize",
+            {
+                "width": width,
+                "height": height,
+                "pixel_width": pixel_width,
+                "pixel_height": pixel_height,
+            },
+        )
+
+    # ── TerminalController ───────────────────────────────────────────────────
+
+    async def set_selection(
+        self,
+        begin: CellOffset,
+        extent: CellOffset,
+        mode: Optional[SelectionMode] = None,
+    ) -> None:
+        """Select from ``begin`` to ``extent``.
+
+        Args:
+            begin: Where the selection starts.
+            extent: Where the selection ends.
+            mode: A selection mode to switch to. `None` keeps the current one.
+        """
+        await self._invoke_method(
+            "set_selection",
+            {
+                "begin": _cell(begin),
+                "extent": _cell(extent),
+                "mode": mode.value if mode is not None else None,
+            },
+        )
+
+    async def clear_selection(self) -> None:
+        """Clear the selection."""
+        await self._invoke_method("clear_selection")
+
+    async def set_selection_mode(self, mode: SelectionMode) -> None:
+        """Switch the selection mode.
+
+        Args:
+            mode: How a selection grows between its two ends.
+        """
+        await self._invoke_method("set_selection_mode", {"mode": mode.value})
+
+    async def set_pointer_inputs(self, inputs: set[PointerInput]) -> None:
+        """Set the pointer event types sent to the program as mouse input.
+
+        Args:
+            inputs: The pointer event types.
+        """
+        await self._invoke_method(
+            "set_pointer_inputs", {"inputs": sorted(item.value for item in inputs)}
+        )
+
+    async def set_suspend_pointer_input(self, suspend: bool) -> None:
+        """Withhold pointer events from the program, or send them again.
+
+        Args:
+            suspend: `True` to withhold them.
+        """
+        await self._invoke_method("set_suspend_pointer_input", {"suspend": suspend})
+
+    async def highlight(
+        self, p1: CellOffset, p2: CellOffset, color: ft.ColorValue
+    ) -> int:
+        """Highlight the lines from ``p1`` to ``p2``.
+
+        Args:
+            p1: Where the highlight starts.
+            p2: Where the highlight ends.
+            color: The highlight's color.
+
+        Returns:
+            The highlight's id, for :meth:`remove_highlight`.
+        """
+        return int(
+            await self._invoke_method(
+                "highlight", {"p1": _cell(p1), "p2": _cell(p2), "color": color}
+            )
+        )
+
+    async def remove_highlight(self, highlight_id: int) -> None:
+        """Remove a highlight placed with :meth:`highlight`.
+
+        Args:
+            highlight_id: The id :meth:`highlight` returned.
+        """
+        await self._invoke_method("remove_highlight", {"id": highlight_id})
+
+    async def get_selection(self) -> Optional[Selection]:
+        """Get the selection.
+
+        Returns:
+            The selection, or `None` when nothing is selected.
+        """
+        result = await self._invoke_method("get_selection")
+        if not result:
             return None
+        return Selection(
+            begin=CellOffset(*result["begin"]),
+            end=CellOffset(*result["end"]),
+            mode=SelectionMode(result["mode"]),
+        )
 
-    async def paste_async(self):
-        """Reads the system clipboard on the Dart side and feeds it to the PTY."""
-        try:
-            if not self.page or not self._dart_ready:
-                with self._lock:
-                    self._pending_writes.append((self.paste_async, None))
-                return
-        except RuntimeError:
-            with self._lock:
-                self._pending_writes.append((self.paste_async, None))
-            return
-        try:
-            await self._invoke_method("paste")
-        except RuntimeError:
-            with self._lock:
-                self._pending_writes.append((self.paste_async, None))
+    async def get_selection_text(self) -> Optional[str]:
+        """Get the selected text.
 
-    def paste(self):
-        """Synchronous wrapper for paste_async."""
-        try:
-            if not self.page or not self._dart_ready:
-                with self._lock:
-                    self._pending_writes.append((self.paste_async, None))
-                return
-            self.page.run_task(self.paste_async)
-        except RuntimeError:
-            with self._lock:
-                self._pending_writes.append((self.paste_async, None))
+        Returns:
+            The text, or `None` when nothing is selected.
+        """
+        result = await self._invoke_method("get_selection_text")
+        return None if result is None else str(result)
+
+    # ── Buffer ───────────────────────────────────────────────────────────────
+
+    async def get_text(
+        self,
+        begin: Optional[CellOffset] = None,
+        end: Optional[CellOffset] = None,
+        mode: SelectionMode = SelectionMode.LINE,
+    ) -> str:
+        """Get the buffer's text.
+
+        Args:
+            begin: Where the text starts. `None` reads the whole buffer.
+            end: Where the text ends. `None` reads the whole buffer.
+            mode: How the range grows between the two ends.
+
+        Returns:
+            The text.
+        """
+        return str(
+            await self._invoke_method(
+                "get_text",
+                {
+                    "begin": _cell(begin) if begin is not None else None,
+                    "end": _cell(end) if end is not None else None,
+                    "mode": mode.value,
+                },
+            )
+        )
+
+    async def clear_scrollback(self) -> None:
+        """Clear the scrollback buffer."""
+        await self._invoke_method("clear_scrollback")
+
+    async def clear(self) -> None:
+        """Clear the scrollback buffer and the screen."""
+        await self._invoke_method("clear")
+
+    # ── TerminalView ─────────────────────────────────────────────────────────
+
+    async def request_keyboard(self) -> None:
+        """Show the on-screen keyboard."""
+        await self._invoke_method("request_keyboard")
+
+    async def close_keyboard(self) -> None:
+        """Hide the on-screen keyboard."""
+        await self._invoke_method("close_keyboard")
+
+    async def focus(self) -> None:
+        """Give the terminal the keyboard focus."""
+        await self._invoke_method("focus")
+
+    async def blur(self) -> None:
+        """Take the keyboard focus from the terminal."""
+        await self._invoke_method("blur")
+
+    async def get_cursor_rect(self) -> Optional[ft.Rect]:
+        """Get the cursor's position and size inside the terminal."""
+        return _rect(await self._invoke_method("get_cursor_rect"))
+
+    async def get_global_cursor_rect(self) -> Optional[ft.Rect]:
+        """Get the cursor's position and size in the window."""
+        return _rect(await self._invoke_method("get_global_cursor_rect"))
+
+    async def has_input_connection(self) -> bool:
+        """Whether the terminal's text field is connected to the on-screen
+        keyboard."""
+        return bool(await self._invoke_method("has_input_connection"))
