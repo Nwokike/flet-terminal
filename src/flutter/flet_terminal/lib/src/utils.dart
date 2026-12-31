@@ -25,7 +25,7 @@ const _defaultFontFamilyFallback = [
 /// xterm.dart's default theme.
 qt.TerminalTheme parseTerminalTheme(dynamic value) {
   final theme = value as Map?;
-  final d = qt.TerminalThemes.defaultTheme;
+  const d = qt.TerminalThemes.defaultTheme;
   final defaults = {
     "cursor": d.cursor,
     "selection": d.selection,
@@ -106,7 +106,8 @@ qt.PointerInputs parsePointerInputs(dynamic value) => qt.PointerInputs({
         qt.PointerInput.values.byName(name as String),
     });
 
-qt.TerminalTargetPlatform parseTargetPlatform(String? value) => parseEnum(
+qt.TerminalTargetPlatform parseTerminalTargetPlatform(String? value) =>
+    parseEnum(
     qt.TerminalTargetPlatform.values, value, qt.TerminalTargetPlatform.unknown)!;
 
 Set<int>? parseWordSeparators(dynamic value) => value == null

@@ -1,3 +1,7 @@
+# 0.5.2
+
+- Fix Dart analyzer errors: rename the terminal platform parser so it no longer collides with Flet's `parseTargetPlatform`, and use `package:material_ui/material_ui.dart` (Flet 1.2's Material package) for `ThemeData` and theme widgets.
+
 # 0.5.1
 
 - Fix the Dart package's `pubspec.yaml`: quote the description so `flutter pub get` accepts it (the 0.5.0 package could not build).

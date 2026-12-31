@@ -2,7 +2,7 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flet/flet.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:xterm/xterm.dart' as qt;
 
 import 'utils.dart';
@@ -45,7 +45,7 @@ class _TerminalControlState extends State<TerminalControl> {
 
   qt.Terminal _createTerminal() {
     _maxLines = _control.getInt("max_lines", 1000)!;
-    _platform = parseTargetPlatform(_control.getString("platform"));
+    _platform = parseTerminalTargetPlatform(_control.getString("platform"));
     _reflowEnabled = _control.getBool("reflow_enabled", true)!;
     _wordSeparators = parseWordSeparators(_control.get("word_separators"));
     return qt.Terminal(
@@ -89,7 +89,7 @@ class _TerminalControlState extends State<TerminalControl> {
     super.didUpdateWidget(oldWidget);
     final control = _control;
     if (control.getInt("max_lines", 1000) != _maxLines ||
-        parseTargetPlatform(control.getString("platform")) != _platform ||
+        parseTerminalTargetPlatform(control.getString("platform")) != _platform ||
         control.getBool("reflow_enabled", true) != _reflowEnabled ||
         !setEquals(
             parseWordSeparators(control.get("word_separators")), _wordSeparators)) {

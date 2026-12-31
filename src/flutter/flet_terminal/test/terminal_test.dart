@@ -1,5 +1,5 @@
 import 'package:flet/flet.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xterm/xterm.dart' as qt;
 
@@ -49,7 +49,7 @@ void main() {
 
     test("a color a theme leaves out is the default theme's", () {
       final theme = parseTerminalTheme(const {});
-      final d = qt.TerminalThemes.defaultTheme;
+      const d = qt.TerminalThemes.defaultTheme;
       expect(theme.foreground, d.foreground);
       expect(theme.brightWhite, d.brightWhite);
       expect(theme.searchHitForeground, d.searchHitForeground);
@@ -93,8 +93,8 @@ void main() {
     });
 
     test("target platform defaults to unknown", () {
-      expect(parseTargetPlatform(null), qt.TerminalTargetPlatform.unknown);
-      expect(parseTargetPlatform("macos"), qt.TerminalTargetPlatform.macos);
+      expect(parseTerminalTargetPlatform(null), qt.TerminalTargetPlatform.unknown);
+      expect(parseTerminalTargetPlatform("macos"), qt.TerminalTargetPlatform.macos);
     });
 
     test("word separators are a set of code points", () {
