@@ -11,9 +11,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The package requires Flet 1.2+ (client-writable fields); this matrix
-        # proves the floor and the latest release.
-        flet: ["1.2.0", "latest"]
+        # The package declares a bare `flet` dependency; this matrix is the
+        # contract that proves which releases it actually supports. Scope:
+        # the 1.0-era declarative APIs this control is built on.
+        flet: ["1.0.0", "1.0.1", "1.0.4", "latest"]
         python-version: ["3.10", "3.14"]
     steps:
       - uses: actions/checkout@v4
@@ -41,10 +42,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # Pinned to the Flutter version flet 1.2 embeds for `flet build`.
+      # Pinned to the Flutter version flet embeds for `flet build`.
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: 3.50.4
+          flutter-version: 3.44.8
           channel: stable
           cache: true
       - name: pub get

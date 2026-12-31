@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.10"
 
 [[package]]
@@ -48,7 +48,7 @@ wheels = [
 
 [[package]]
 name = "flet"
-version = "1.2.3"
+version = "1.0.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx", marker = "sys_platform != 'emscripten'" },
@@ -57,14 +57,14 @@ dependencies = [
     { name = "repath" },
     { name = "typing-extensions", marker = "python_full_version < '3.11'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ab/13/2526d9a055b0f7fcafd634cd22a50fd7164e1fa0854cf29ff581d16d553b/flet-1.2.3.tar.gz", hash = "sha256:64ea833ba15aa977ed17360276f61a74142094b1eed75a77f9c3f7e84de7696f", size = 765177, upload-time = "2026-12-30T19:17:20.109Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5e/0f/ac7e2af03fd49dd28477a062f8022a362155a2608857c79d6a4272e4f4a3/flet-1.0.1.tar.gz", hash = "sha256:0c11ea010efbae34600556d964613324ea0ddc711bdac94d6592699b28dc0ba4", size = 571070, upload-time = "2026-09-22T20:24:47.549Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e0/cd/02bb50d8d338469545c1442675021b2ad9b0258caf7a1e49c39dcc1fa353/flet-1.2.3-py3-none-any.whl", hash = "sha256:9a58ab0677a6bd948f5e43f6ab974376febf4ea03925ace841164ef556e69389", size = 745602, upload-time = "2026-12-30T19:17:18.801Z" },
+    { url = "https://files.pythonhosted.org/packages/4e/86/6eaa2f957931ee03f9814838259d5df395295c7807673b9ea2a30f75f4c5/flet-1.0.1-py3-none-any.whl", hash = "sha256:94a15d75f587dc0b6a2479348f2e4b2bf40606469eb5a18dc62ab12a790f1ae2", size = 633955, upload-time = "2026-09-22T20:24:46.225Z" },
 ]
 
 [[package]]
 name = "flet-terminal"
-version = "0.5.3"
+version = "0.4.2"
 source = { editable = "." }
 dependencies = [
     { name = "flet" },
@@ -77,7 +77,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "flet", specifier = ">=1.2.0" }]
+requires-dist = [{ name = "flet" }]
 
 [package.metadata.requires-dev]
 dev = [

@@ -1,14 +1,14 @@
 import 'package:flet/flet.dart';
 import 'package:flutter/widgets.dart';
 
-import 'terminal.dart';
+import 'flet_terminal.dart';
 
 class Extension extends FletExtension {
   @override
   Widget? createWidget(Key? key, Control control) {
     switch (control.type) {
-      case "Terminal":
-        return TerminalControl(key: key, control: control);
+      case "FletTerminal":
+        return FletTerminalControl(control: control);
       default:
         return null;
     }

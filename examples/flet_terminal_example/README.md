@@ -25,7 +25,3 @@ flet build apk --split-per-abi -v
 ```bash
 uv run flet run
 ```
-
-`flet run` starts Flet's prebuilt desktop client, which does not include third-party Dart extensions such as `flet_terminal`; the terminal appears as an unknown control there. Start the app from a built client instead: download the Linux/Windows release artifact, or build one with `flet build` and run it from this project folder. On Android, install the release APK (`legacy_packaging = true` is set here).
-
-The extra-keys row (including sticky CTRL/ALT) is at the bottom, below the terminal.

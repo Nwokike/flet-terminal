@@ -10,28 +10,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  dart-check:
-    name: Dart analyze and test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: 3.50.4
-          channel: stable
-          cache: true
-      - name: pub get and analyze
-        working-directory: src/flutter/flet_terminal
-        run: |
-          flutter pub get
-          dart analyze
-      - name: Test
-        working-directory: src/flutter/flet_terminal
-        run: flutter test
-
   pypi-publish:
     name: Upload release to PyPI
-    needs: [dart-check]
     runs-on: ubuntu-latest
     environment:
       name: release
