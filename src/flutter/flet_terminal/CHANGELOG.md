@@ -1,3 +1,7 @@
+# 0.5.1
+
+- Fix the Dart package's `pubspec.yaml`: quote the description so `flutter pub get` accepts it (the 0.5.0 package could not build).
+
 # 0.5.0
 
 - **Rebuilt as a 1:1 wrap of xterm.dart 4.0.0.** One `Terminal` control exposes

@@ -55,7 +55,7 @@ wheels = [
 
 [[package]]
 name = "flet-terminal"
-version = "0.5.0"
+version = "0.5.1"
 source = { editable = "../../" }
 dependencies = [
     { name = "flet" },
@@ -72,7 +72,7 @@ dev = [
 
 [[package]]
 name = "flet-terminal-example"
-version = "0.5.0"
+version = "0.5.1"
 source = { virtual = "." }
 dependencies = [
     { name = "flet" },
