@@ -1,3 +1,8 @@
+# 0.5.3
+
+- Example app: extra-keys bar moved back to the bottom (terminal first), root `SafeArea` now expands and the FAB is positioned above the keys; Android example uses `legacy_packaging = true`.
+- README: restored the release download table and the note that plain `flet run` uses a desktop client without third-party Dart extensions.
+
 # 0.5.2
 
 - Fix Dart analyzer errors: rename the terminal platform parser so it no longer collides with Flet's `parseTargetPlatform`, and use `package:material_ui/material_ui.dart` (Flet 1.2's Material package) for `ThemeData` and theme widgets.

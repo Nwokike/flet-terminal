@@ -1,6 +1,6 @@
 [project]
 name = "flet-terminal-example"
-version = "0.5.2"
+version = "0.5.3"
 description = "Cross-Platform Demo & Example app for flet-terminal"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -17,6 +17,10 @@ build_number = 1
 
 [tool.flet.app]
 path = "src"
+
+[tool.flet.android]
+# House rule for side-loaded APKs: compress and extract native libs.
+legacy_packaging = true
 
 
 # Local development resolves the checkout in place. CI builds do NOT use this:

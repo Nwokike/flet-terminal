@@ -278,26 +278,31 @@ def App() -> ft.Control:
     ft.on_mounted(lambda: bundle.pty.start_session(ds.active_engine))
     ft.use_effect(lambda: None, [], cleanup=bundle.pty.stop_session)
 
+    keys_bar = ft.Container(
+        content=ft.Row(
+            controls=extra_keys,
+            spacing=2,
+            scroll=ft.ScrollMode.AUTO,
+        ),
+        bgcolor="#181825",
+        padding=ft.Padding(4, 2, 4, 4),
+    )
+    terminal_column = ft.Column(
+        controls=[term, keys_bar],
+        spacing=0,
+        expand=True,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+    )
     return ft.SafeArea(
+        expand=True,
         content=ft.Stack(
             controls=[
-                ft.Column(
-                    controls=[
-                        ft.Row(
-                            controls=extra_keys,
-                            spacing=2,
-                            scroll=ft.ScrollMode.AUTO,
-                        ),
-                        term,
-                    ],
-                    spacing=0,
-                    expand=True,
-                ),
-                fab,
+                terminal_column,
+                ft.Container(content=fab, right=12, bottom=60),
             ],
-            alignment=ft.Alignment(1, 1),
+            fit=ft.StackFit.EXPAND,
             expand=True,
-        )
+        ),
     )
 
 

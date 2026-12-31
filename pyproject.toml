@@ -1,6 +1,6 @@
 [project]
 name = "flet-terminal"
-version = "0.5.2"
+version = "0.5.3"
 description = "Terminal control for Flet: xterm.dart wrapped 1:1"
 readme = "README.md"
 authors = [

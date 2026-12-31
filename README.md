@@ -14,6 +14,28 @@ and send `Terminal.on_output` to it.
 
 `flet-terminal` requires Flet 1.2 or later (CI checks 1.2.0 and the latest release).
 
+## Test it without an account
+
+Every release builds the demo app for every platform. Sideload or unpack any of them and every button is live:
+
+| Variant | Download | Notes |
+| :--- | :---: | :--- |
+| 📱 **ARM64** (most phones/TVs) | [**fletterminal-arm64-v8a.apk**](https://github.com/Nwokike/flet-terminal/releases/latest/download/fletterminal-arm64-v8a.apk) | Modern 64-bit Android devices — grab this one unless you know otherwise |
+| 📱 **ARMv7** (older phones) | [**fletterminal-armeabi-v7a.apk**](https://github.com/Nwokike/flet-terminal/releases/latest/download/fletterminal-armeabi-v7a.apk) | Legacy 32-bit Android devices |
+| 💻 **x86_64** (emulators/ChromeOS) | [**fletterminal-x86_64.apk**](https://github.com/Nwokike/flet-terminal/releases/latest/download/fletterminal-x86_64.apk) | Android emulators & Chromebooks |
+| 🪟 **Windows** | [**FletTerminal_windows_x64.zip**](https://github.com/Nwokike/flet-terminal/releases/latest/download/FletTerminal_windows_x64.zip) | Portable zip |
+| 🐧 **Linux** | [**FletTerminal_linux_x86_64.tar.gz**](https://github.com/Nwokike/flet-terminal/releases/latest/download/FletTerminal_linux_x86_64.tar.gz) | Universal tarball |
+
+Plain `flet run` launches Flet's prebuilt desktop client, which does not contain this third-party Dart extension: the terminal shows as an unknown control and its methods time out. Use a release artifact above, or a client built from this repo with `flet build` (Flet uses a built client when the app is started from its project folder).
+
+## Platform Support
+
+| Platform | Windows | Linux | macOS | Android | iOS | Web |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Supported | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+
+The control itself is Dart rendering (xterm.dart), so it runs wherever Flet runs. The demo app's local-pty service uses POSIX `openpty` (Windows demo uses WinPTY transport); mobile hosts own their own process/session layer.
+
 ## Install
 
 ```bash
